@@ -1,2 +1,2 @@
-index,Name,Dose_mg,F,ka_h-1,CL_L_h,V_L,Evidence,Source,Applicability_notes
-0,Donepezil (reference),50,0.6,1,5,40,Hypothetical (illustrative scenario),Illustrative assumptions only; not derived from this molecule,Reference demonstration values only; not reported donepezil PK
+Name,Dose_mg,F,ka_h-1,CL_L_h,V_L,Evidence,Source,Applicability_notes
+Donepezil (reference),50,0.6,1,5,40,Hypothetical (illustrative scenario),Illustrative assumptions only; not derived from this molecule,Reference demonstration values only; not reported donepezil PK
