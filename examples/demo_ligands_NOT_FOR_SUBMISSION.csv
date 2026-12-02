@@ -1,0 +1,7 @@
+index,Name,SMILES
+0,Donepezil (reference),COc1cc2c(cc1OC)C(=O)CC2CC1CCN(Cc2ccccc2)CC1
+1,Analogue 01 · O-methyl to OH,COc1cc2c(cc1O)C(CC1CCN(Cc3ccccc3)CC1)CC2=O
+2,Analogue 02 · O-methyl to OH,COc1cc2c(cc1O)C(=O)CC2CC1CCN(Cc2ccccc2)CC1
+3,Analogue 03 · O-methyl to O-ethyl,CCOc1cc2c(cc1OC)C(=O)CC2CC1CCN(Cc2ccccc2)CC1
+4,Analogue 04 · O-methyl to O-ethyl,CCOc1cc2c(cc1OC)C(CC1CCN(Cc3ccccc3)CC1)CC2=O
+5,Analogue 05 · Aromatic C-H to C-F,COc1cc2c(c(F)c1OC)C(CC1CCN(Cc3ccccc3)CC1)CC2=O
