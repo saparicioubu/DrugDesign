@@ -53,24 +53,78 @@ def pdb_ligands(pdb_text: str,chain: str|None=None):
                         'dimensions':(np.ptp(xyz,axis=0)+10).round(2).tolist()})
     return sorted(results,key=lambda e:(-e['n_atoms'],e['Label']))
 
-def extract_protein_chain(pdb_text: str, chain: str)->str:
-    lines=[];in_model=False;model_done=False
+def selected_alternate_locations(pdb_text: str, chain: str) -> dict:
+    """Identify alternate protein conformations in a selected chain.
+
+    Prefer deposited altloc A when available; otherwise choose the conformer
+    with the highest mean occupancy. The choice is exposed to the user and
+    recorded in the Meeko preparation log; it is not structural validation.
+    """
+    alternatives = {}
+    for ln in pdb_text.splitlines():
+        if not ln.startswith('ATOM  ') or len(ln) < 54:
+            continue
+        if (ln[21].strip() or '_') != chain:
+            continue
+        alt = ln[16].strip()
+        if not alt:
+            continue
+        residue = f"{chain}:{ln[22:26].strip()}{ln[26].strip()}"
+        try:
+            occupancy = float(ln[54:60])
+        except (ValueError, IndexError):
+            occupancy = 0.0
+        alternatives.setdefault(residue, {}).setdefault(alt, []).append(occupancy)
+
+    chosen = {}
+    for residue, locations in alternatives.items():
+        means = {k: sum(v) / len(v) for k, v in locations.items()}
+        selected = 'A' if 'A' in locations else sorted(
+            locations, key=lambda k: (-means[k], k)
+        )[0]
+        chosen[residue] = {
+            'selected': selected,
+            'available': sorted(locations),
+            'occupancies': {k: round(v, 3) for k, v in means.items()},
+        }
+    return chosen
+
+
+def extract_protein_chain(pdb_text: str, chain: str) -> str:
+    """Keep one alternate conformation per residue and strip its altloc flag.
+
+    Unselected conformer atoms are excluded, shared blank-altloc atoms remain.
+    Clearing the column-17 altloc flag after selection avoids ambiguous Meeko
+    template matching without deleting whole residues.
+    """
+    selected = selected_alternate_locations(pdb_text, chain)
+    lines = []
+    in_model = False
     for ln in pdb_text.splitlines():
         if ln.startswith('MODEL '):
-            if model_done:break
-            in_model=True
-        if ln.startswith('ENDMDL'):
-            if in_model:break
-        if not ln.startswith('ATOM  ') or len(ln)<54:continue
-        ch=ln[21].strip() or '_'
-        if ch!=chain:continue
-        alt=ln[16] if len(ln)>16 else ' '
-        if alt not in (' ','A'):continue
-        try:float(ln[30:38]);float(ln[38:46]);float(ln[46:54])
-        except Exception:continue
+            in_model = True
+        if ln.startswith('ENDMDL') and in_model:
+            break
+        if not ln.startswith('ATOM  ') or len(ln) < 54:
+            continue
+        ch = ln[21].strip() or '_'
+        if ch != chain:
+            continue
+        alt = ln[16].strip()
+        if alt:
+            residue = f"{chain}:{ln[22:26].strip()}{ln[26].strip()}"
+            if alt != selected[residue]['selected']:
+                continue
+            # The preparation copy contains exactly one selected altloc.
+            ln = ln[:16] + ' ' + ln[17:]
+        try:
+            float(ln[30:38]); float(ln[38:46]); float(ln[46:54])
+        except ValueError:
+            continue
         lines.append(ln)
-    if len(lines)<25:raise ValueError('Too few protein atoms for selected chain.')
-    return '\n'.join(lines+['TER','END',''])
+    if len(lines) < 25:
+        raise ValueError('Too few protein atoms for selected chain.')
+    return '\n'.join(lines + ['TER', 'END', ''])
 
 def check_docking_backend():
     checks={}
@@ -86,6 +140,7 @@ def check_docking_backend():
 def prepare_receptor(pdb_text:str,chain:str,folder:Path,allow_delete_bad=False):
     """Prepare rigid protein receptor with Meeko; fail explicitly if chemistry incomplete."""
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
+    alternates = selected_alternate_locations(pdb_text, chain)
     pdb=folder/'receptor_chain.pdb';pdb.write_text(extract_protein_chain(pdb_text,chain))
     out=folder/'receptor.pdbqt'
     cmd=shutil.which('mk_prepare_receptor.py')
@@ -95,6 +150,13 @@ def prepare_receptor(pdb_text:str,chain:str,folder:Path,allow_delete_bad=False):
     try:p=subprocess.run(args,capture_output=True,text=True,timeout=120)
     except subprocess.TimeoutExpired as e:raise RuntimeError('Receptor preparation exceeded 120 s.') from e
     log=(p.stdout+'\n'+p.stderr)[-6000:]
+    if alternates:
+        choices = ', '.join(
+            f"{residue}={info['selected']} (available {','.join(info['available'])})"
+            for residue, info in sorted(alternates.items())
+        )
+        log = ('Alternative conformers resolved for chain '+chain+': '+choices+
+               '. This selection is provisional and must be inspected.\n'+log)
     # Meeko versions differ in whether they append _rigid to PDBQT filenames.
     candidates=[out,folder/'receptor_rigid.pdbqt',*sorted(folder.glob('*_rigid.pdbqt'))]
     rigid=next((x for x in candidates if x.exists() and x.stat().st_size>=100),None)

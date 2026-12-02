@@ -17,7 +17,7 @@ from core import (
     evidence_table,smiles_similarity
 )
 from qsar import train_user_qsar
-from docking import (PRESETS,fetch_pdb,pdb_chains,pdb_ligands,prepare_receptor,
+from docking import (PRESETS,fetch_pdb,pdb_chains,pdb_ligands,selected_alternate_locations,prepare_receptor,
                      check_docking_backend,run_vina_batch,pdbqt_contacts,pocket_3d_figure)
 
 st.set_page_config(page_title='DrugDesign Studio | Health Sciences',page_icon='⚗️',layout='wide',
@@ -223,6 +223,16 @@ with tabs[1]:
               z2.number_input('Box Y size (Å)',min_value=8.0,max_value=42.0,value=float(np.clip(proposed[1],14,32)),step=1.0),
               z3.number_input('Box Z size (Å)',min_value=8.0,max_value=42.0,value=float(np.clip(proposed[2],14,32)),step=1.0)]
         st.caption('Box geometry is in Ångströms. Confirm the pocket and co-crystallised ligand before running any docking.')
+        altloc_choices = selected_alternate_locations(pdb, ch)
+        if altloc_choices:
+            selected_summary = ', '.join(
+                f"{residue} → {info['selected']} ({'/'.join(info['available'])})"
+                for residue, info in sorted(altloc_choices.items())
+            )
+            st.info('**Alternate protein conformations detected:** '+selected_summary+
+                    '. The preparation keeps altloc A where present, otherwise the '
+                    'highest-occupancy conformer; it preserves shared atoms and does not '
+                    'delete entire residues. Verify the choices before interpreting docking.')
         with st.expander('Protein preparation and chemistry warnings',expanded=False):
             st.write('Meeko will parameterise one protein chain; waters, cofactors, metal ions, alternate conformers '
                      'and native ligands are not included in this standard receptor. Examine their role scientifically. '
