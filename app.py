@@ -38,7 +38,7 @@ div.stButton>button[kind="primary"]{background:#126D7A;border-color:#126D7A}
 </style>''',unsafe_allow_html=True)
 
 APP_AUTHOR='Prof. Santiago Aparicio - Department of Chemistry / ICCRAM - University of Burgos'
-LOGO_PATH=Path(__file__).with_name('logo_ubu_iccram.png')
+LOGO_PATH=Path(__file__).with_name('branding_ubu_iccram_white.png')
 
 if 'molecules' not in st.session_state:
     st.session_state.molecules=DEFAULT_INPUT.copy()
@@ -84,11 +84,9 @@ library=st.session_state.molecules
 desc=calc_descriptors(library)
 
 with st.sidebar:
-    if LOGO_PATH.exists():
-        st.image(str(LOGO_PATH),use_container_width=True)
     st.markdown('### DRUGDESIGN STUDIO')
     st.caption('Computational Drug Design · Health Sciences')
-    st.caption(APP_AUTHOR)
+    st.caption('University of Burgos · ICCRAM')
     st.divider()
     st.markdown('**Individual research project**')
     student=st.text_input('Student name',value=st.session_state.get('student',''),key='student')
@@ -102,7 +100,7 @@ with st.sidebar:
     st.markdown('**Model limitations**')
     st.caption('RDKit descriptors are not ADMET predictions. Vina scores are not measured affinities. PK profiles use hypothetical values unless independently supported.')
 
-head_left,head_right=st.columns([1.9,1],gap='large')
+head_left,head_right=st.columns([1.3,1.35],gap='large')
 with head_left:
     st.title('DrugDesign Studio')
     st.markdown('**A modular, evidence-based platform for individual in silico drug-design projects.**  '
