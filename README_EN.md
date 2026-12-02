@@ -21,3 +21,9 @@ For the proposed AChE project, use PDB **4EY7** and donepezil (E20) as reference
 Streamlit sessions do not automatically save results. Download your ZIP before closing the page and include your individual PDF report, data and methods in the submission. Do not upload personal patient information.
 
 For technical installation/deployment instructions, see `README_ES.md`.
+
+## New: evidence-labelled molecule-specific pharmacokinetics (tab 04)
+
+Choose *Teaching · hypothetical sensitivity* for the original one-compartment demonstration, or *Molecule-specific · documented parameters* for per-compound data. The latter requires an existing molecule from tab 01, dose (mg), F, ka (h⁻¹), CL (L/h), V (L), evidence classification and documented provenance. It compares concentration–time curves, AUC∞, Cmax, Tmax and half-life. A blank CSV template, data export and inclusion in the complete project ZIP are provided.
+
+Measured literature parameters require a citation; predicted/mixed parameter sets also require applicability/provenance notes. The explicit hypothetical example button never claims to predict PK from SMILES, RDKit, QED or Vina. Do not mix apparent oral CL/F or V/F with absolute CL and V plus F. This is a linear, one-compartment, single oral dose *teaching and research comparison* model, not clinical advice.

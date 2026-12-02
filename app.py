@@ -17,6 +17,8 @@ from core import (
     evidence_table,smiles_similarity
 )
 from qsar import train_user_qsar
+from pk_evidence import (PK_COLUMNS, PK_EVIDENCE_LEVELS, validate_pk_table,
+                         illustrative_pk_row, compare_pk_profiles)
 from docking import (PRESETS,fetch_pdb,pdb_chains,pdb_ligands,selected_alternate_locations,prepare_receptor,
                      check_docking_backend,run_vina_batch,pdbqt_contacts,pocket_3d_figure)
 
@@ -47,15 +49,31 @@ if 'protein_text' not in st.session_state:st.session_state.protein_text=''
 if 'protein_id' not in st.session_state:st.session_state.protein_id=''
 if 'receptor_pdbqt' not in st.session_state:st.session_state.receptor_pdbqt=b''
 if 'dock_log' not in st.session_state:st.session_state.dock_log=''
+if 'pk_records' not in st.session_state:st.session_state.pk_records=pd.DataFrame(columns=PK_COLUMNS)
+if 'pk_mode_metadata' not in st.session_state:st.session_state.pk_mode_metadata={}
 
 def reset_molecules(df):
     good,issues=standardize_input(df)
     if len(good)<1:return ['No valid molecules were retained.']+issues
+    # Preserve previously cited PK sets only for molecules whose names AND
+    # canonical SMILES are unchanged; never remap PK claims to a new structure.
+    previous=st.session_state.molecules
+    if not previous.empty:
+        stable=set(map(tuple, previous[['Name','SMILES']].merge(
+            good[['Name','SMILES']],on=['Name','SMILES'])[['Name','SMILES']].to_numpy()))
+        preserve_names={name for name,_ in stable}
+    else:
+        preserve_names=set()
+    existing_pk=st.session_state.pk_records
+    st.session_state.pk_records=(existing_pk[existing_pk.Name.isin(preserve_names)].copy()
+                                 if not existing_pk.empty else pd.DataFrame(columns=PK_COLUMNS))
     st.session_state.molecules=good
     st.session_state.edit_version+=1
     st.session_state.dock_results=pd.DataFrame()
     st.session_state.pose_files={}
     st.session_state.qsar_predictions=pd.DataFrame()
+    st.session_state.pk_mode_metadata={}
+    st.session_state.pop('pk_target',None)
     st.session_state.selected_candidates=[]
     return issues
 
@@ -395,30 +413,171 @@ with tabs[2]:
     st.dataframe(evidence_table(desc,st.session_state.dock_results,allpred),hide_index=True,use_container_width=True)
 
 with tabs[3]:
-    st.subheader('Pharmacokinetic sensitivity study — illustrative, not compound-specific')
-    st.write('One-compartment, first-order oral absorption/elimination model. '
-             'Values here are **hypothetical**. Do not assign them to your designed molecules based on docking/QED/cLogP.')
-    a,b,c,d,e=st.columns(5)
-    dose=a.number_input('Dose D (mg)',min_value=.1,max_value=3000.,value=50.,step=10.)
-    F=b.number_input('Bioavailability F',min_value=.01,max_value=1.,value=.60,step=.05)
-    ka=c.number_input('Absorption ka (h⁻¹)',min_value=.01,max_value=10.,value=1.,step=.1)
-    cl=d.number_input('Clearance CL (L/h)',min_value=.01,max_value=400.,value=5.,step=1.)
-    vol=e.number_input('Volume V (L)',min_value=.1,max_value=1000.,value=40.,step=5.)
-    times,summary=pk_sensitivity(dose,F,ka,cl,vol,t_end=72)
-    st.session_state.pk_times=times;st.session_state.pk_summary=summary
-    chart=px.line(times,x='Time (h)',y='Concentration (mg/L)',color='Scenario',
-                  color_discrete_map={'Base':'#0e6980','CL +50%':'#dc8b54','F -25%':'#54718a'},
-                  title='Simulated plasma concentration · oral one-compartment model')
-    chart.update_layout(template='plotly_white',height=420)
-    st.plotly_chart(chart,use_container_width=True)
-    st.dataframe(summary.round(4),hide_index=True,use_container_width=True)
-    f1,f2=st.columns(2)
-    f1.download_button('Download simulated PK curves',times.to_csv(index=False).encode(),file_name='pk_curves.csv')
-    f2.download_button('Download PK summary',summary.to_csv(index=False).encode(),file_name='pk_summary.csv')
-    st.markdown('**Equation:**  C(t) = (F·D·ka)/(V·(ka − ke)) · [exp(−ke·t) − exp(−ka·t)] where ke = CL/V; '
-                'for ka = ke the continuous limit is used. **AUC∞ = F·D/CL** and **t½ = ln(2)·V/CL**.')
-    st.info('Discussion: raising CL by 50% decreases AUC∞ by one-third; lowering F by 25% decreases AUC∞ by 25%. '
-            'Only CL changes the elimination half-life, if V is held constant.')
+    st.subheader('Pharmacokinetics · teaching and molecule-specific evidence')
+    st.write('Single oral dose, one-compartment model with first-order absorption and elimination. '
+             '**No PK parameter is inferred from RDKit descriptors, QED or Vina scores.**')
+    mode = st.radio('PK study mode',
+        ['Teaching · hypothetical sensitivity', 'Molecule-specific · documented parameters'],
+        key='pk_study_mode', horizontal=True)
+    st.caption('Dose is a scenario input, not a molecular descriptor. Literature/model parameters must '
+               'correspond to a consistent formulation, population and route. Apparent CL/F and V/F '
+               'must NOT be entered as absolute CL and V while simultaneously applying F.')
+
+    if mode.startswith('Teaching'):
+        a,b,c,d,e=st.columns(5)
+        dose=a.number_input('Dose D (mg)',min_value=.1,max_value=3000.,value=50.,step=10.,key='pk_demo_dose')
+        F=b.number_input('Bioavailability F',min_value=.01,max_value=1.,value=.60,step=.05,key='pk_demo_F')
+        ka=c.number_input('Absorption ka (h⁻¹)',min_value=.01,max_value=10.,value=1.,step=.1,key='pk_demo_ka')
+        cl=d.number_input('Clearance CL (L/h)',min_value=.01,max_value=400.,value=5.,step=1.,key='pk_demo_cl')
+        vol=e.number_input('Volume V (L)',min_value=.1,max_value=1000.,value=40.,step=5.,key='pk_demo_V')
+        times,summary=pk_sensitivity(dose,F,ka,cl,vol,t_end=72)
+        st.session_state.pk_times=times;st.session_state.pk_summary=summary
+        st.session_state.pk_mode_metadata={
+            'Mode':'Teaching / hypothetical sensitivity',
+            'Parameter provenance':'All parameters assumed for teaching, not compound-specific',
+            'Dose_mg':dose,'F':F,'ka_h-1':ka,'CL_L_h':cl,'V_L':vol,
+            'Model':'Single oral dose; one compartment; first-order absorption and elimination'
+        }
+        chart=px.line(times,x='Time (h)',y='Concentration (mg/L)',color='Scenario',
+                color_discrete_map={'Base':'#0e6980','CL +50%':'#dc8b54','F -25%':'#54718a'},
+                title='Hypothetical plasma concentration · sensitivity scenarios')
+        chart.update_layout(template='plotly_white',height=420)
+        st.plotly_chart(chart,use_container_width=True)
+        st.dataframe(summary.round(4),hide_index=True,use_container_width=True)
+        f1,f2=st.columns(2)
+        f1.download_button('Download simulated PK curves',times.to_csv(index=False).encode(),file_name='pk_curves.csv')
+        f2.download_button('Download PK summary',summary.to_csv(index=False).encode(),file_name='pk_summary.csv')
+        st.info('Teaching calculation: raising CL by 50% decreases AUC∞ by one-third; '
+                'lowering F by 25% decreases AUC∞ by 25%. Neither scenario is attributed to a molecule.')
+    else:
+        st.info('**Molecule-specific does not mean predicted from molecular structure.** '
+                'Choose a compound and enter published parameters, documented model outputs, '
+                'or explicitly labelled hypothetical assumptions. Nothing is autofilled as real PK evidence.')
+        st.markdown('#### 1 · Register a PK parameter set')
+        choices=library.Name.tolist()
+        selected_name=st.selectbox('Molecule from your current library',choices,key='pk_target')
+        existing=st.session_state.pk_records
+        matches=existing[existing['Name']==selected_name] if not existing.empty else pd.DataFrame()
+        prior=matches.iloc[0].to_dict() if not matches.empty else {}
+        st.caption('All quantities refer to a single oral dose and one-compartment approximation. '
+                   'The evidence classification applies to the parameters as a set; '
+                   'use Mixed when different parameters have different sources.')
+        with st.form('pk_evidence_form'):
+            evidence=st.selectbox('Evidence level for F, ka, CL and V',PK_EVIDENCE_LEVELS,
+                    index=PK_EVIDENCE_LEVELS.index(prior['Evidence']) if prior else 0)
+            cols=st.columns(5)
+            numeric_specs=[
+                ('Dose_mg','Dose (mg)',0.0,3000.0,10.0),
+                ('F','Bioavailability F',0.0,1.0,0.05),
+                ('ka_h-1','ka (h⁻¹)',0.0,10.0,0.1),
+                ('CL_L_h','CL (L/h)',0.0,400.0,1.0),
+                ('V_L','V (L)',0.0,1000.0,5.0),
+            ]
+            numbers={}
+            for i,(field,title,low,high,step) in enumerate(numeric_specs):
+                numbers[field]=cols[i].number_input(title,min_value=low,max_value=high,
+                    value=float(prior[field]) if prior else None,step=step,
+                    placeholder='Required',format='%.4f')
+            source=st.text_input('Citable source / DOI / model name (required unless hypothetical)',
+                value=str(prior.get('Source','')),placeholder='DOI, URL, article or documented prediction model')
+            applicability=st.text_area('Parameter provenance, applicability, formulation, population and assumptions',
+                value=str(prior.get('Applicability_notes','')),height=100,
+                placeholder='For a Mixed set, identify the source and uncertainty of F, ka, CL and V separately.')
+            submitted=st.form_submit_button('Validate and save molecule-specific parameters',type='primary')
+        if submitted:
+            try:
+                fresh=pd.DataFrame([{**{'Name':selected_name},**numbers,
+                                    'Evidence':evidence,'Source':source,'Applicability_notes':applicability}])
+                fresh=validate_pk_table(fresh,choices)
+                remaining=existing[existing['Name']!=selected_name] if not existing.empty else existing
+                st.session_state.pk_records=validate_pk_table(pd.concat([remaining,fresh],ignore_index=True),choices)
+                st.success('Saved with evidence classification and provenance. No PK parameter was inferred automatically.')
+            except Exception as exc:
+                st.error('Not saved: '+str(exc))
+        c_example,c_remove=st.columns([1.2,1.2])
+        if c_example.button('Add explicit hypothetical teaching scenario for this molecule'):
+            try:
+                demo=pd.DataFrame([illustrative_pk_row(selected_name)])
+                rest=st.session_state.pk_records
+                rest=rest[rest['Name']!=selected_name] if not rest.empty else rest
+                st.session_state.pk_records=validate_pk_table(pd.concat([rest,demo],ignore_index=True),choices)
+                st.warning('Illustrative values saved, NOT measured or predicted for '+selected_name+'.')
+            except Exception as exc:st.error(str(exc))
+        if c_remove.button('Remove this molecule’s saved PK profile'):
+            t=st.session_state.pk_records
+            st.session_state.pk_records=t[t['Name']!=selected_name].copy()
+            st.info('Profile removed. No other molecular data were changed.')
+
+        st.markdown('#### 2 · Optional: import parameter sets from a CSV')
+        st.write('The CSV must contain one row per molecule. Names must match the molecular library exactly. '
+                 'Source and applicability are mandatory for documented model/mixed evidence.')
+        st.download_button('Download molecule-specific PK CSV template',
+            pd.DataFrame(columns=PK_COLUMNS).to_csv(index=False).encode(),
+            file_name='pk_molecule_parameters_template.csv',mime='text/csv')
+        incoming=st.file_uploader('Choose PK parameter CSV',type=['csv'],key='pk_uploaded_csv')
+        if incoming is not None and st.button('Validate and REPLACE all saved PK parameter sets'):
+            try:
+                candidate=pd.read_csv(incoming)
+                validated=validate_pk_table(candidate,choices)
+                st.session_state.pk_records=validated
+                st.success(f'Imported {len(validated)} traceable PK parameter sets.')
+            except Exception as exc:st.error('Import rejected; previous data preserved: '+str(exc))
+
+        st.markdown('#### 3 · Compare the available compound profiles')
+        st.session_state.pk_times=pd.DataFrame()
+        st.session_state.pk_summary=pd.DataFrame()
+        registered=st.session_state.pk_records
+        if registered.empty:
+            st.warning('No molecule-specific parameter sets yet. Enter at least one fully documented '
+                       'set or explicitly add a hypothetical teaching scenario above.')
+            st.session_state.pk_molecule_curves=pd.DataFrame()
+            st.session_state.pk_molecule_summary=pd.DataFrame()
+            st.session_state.pk_mode_metadata={'Mode':'Molecule-specific','Parameter sets':0}
+        else:
+            st.dataframe(registered,hide_index=True,use_container_width=True)
+            t_end=st.slider('Simulation horizon (hours)',12,168,72,12,key='pk_evidence_horizon')
+            try:
+                curves,summary=compare_pk_profiles(registered,choices,t_end=float(t_end))
+                st.session_state.pk_molecule_curves=curves
+                st.session_state.pk_molecule_summary=summary
+                st.session_state.pk_mode_metadata={
+                    'Mode':'Molecule-specific documented/assumed parameter sets',
+                    'Parameter sets':int(len(registered)),
+                    'Evidence levels':registered[['Name','Evidence','Source','Applicability_notes']].to_dict('records'),
+                    'Model':'Single oral dose; one compartment; first-order absorption and elimination',
+                    'Time horizon (h)':t_end,
+                }
+                fig=px.line(curves,x='Time (h)',y='Concentration (mg/L)',color='Name',
+                            line_dash='Evidence',title='Per-molecule oral PK scenarios · evidence-labelled inputs',
+                            color_discrete_sequence=['#0f7b8c','#dc8b54','#5c7996','#798965','#996ab7'])
+                fig.update_layout(template='plotly_white',height=450,
+                        legend=dict(orientation='h',y=-.3))
+                st.plotly_chart(fig,use_container_width=True)
+                view_cols=['Name','Evidence','Dose_mg','F','ka_h-1','CL_L_h','V_L',
+                        'AUC infinity (mg*h/L)','Cmax (mg/L)','Tmax (h)','t1/2 (h)','Source']
+                st.dataframe(summary[view_cols].round(4),hide_index=True,use_container_width=True)
+                a,b,c=st.columns(3)
+                a.download_button('Download PK curves CSV',curves.to_csv(index=False).encode(),
+                                  file_name='pk_molecule_curves.csv')
+                b.download_button('Download PK summary CSV',summary.to_csv(index=False).encode(),
+                                  file_name='pk_molecule_summary.csv')
+                c.download_button('Download parameters/provenance CSV',registered.to_csv(index=False).encode(),
+                                  file_name='pk_parameter_provenance.csv')
+                if registered['Dose_mg'].nunique()>1:
+                    st.warning('The doses differ. Direct comparisons of Cmax or AUC now combine dose and '
+                               'molecule/parameter effects; compare like-for-like doses where scientifically appropriate.')
+                if (registered['Evidence']=='Hypothetical (illustrative scenario)').any():
+                    st.warning('One or more curves use hypothetical parameters. Similar curves or different '
+                               'outcomes do not establish genuine pharmacokinetic differences between those compounds.')
+            except Exception as exc:
+                st.error('PK comparison failed: '+str(exc))
+                st.session_state.pk_molecule_curves=pd.DataFrame()
+                st.session_state.pk_molecule_summary=pd.DataFrame()
+    st.markdown('**Model:** C(t) = (F·D·ka)/(V·(ka − ke)) · [exp(−ke·t) − exp(−ka·t)] with ke = CL/V; '
+                'the continuous limit is used if ka = ke. AUC∞ = F·D/CL, t½ = ln(2)·V/CL.')
+    st.caption('Single-dose linear oral model. No first-pass mechanism, saturable clearance, metabolites, '
+               'absorption lag, multi-compartment behaviour, repeated dosing, or patient-specific inference. '
+               'This module is a comparative research teaching tool, not a clinical dosing tool.')
 
 with tabs[4]:
     st.subheader('Multiobjective comparison and an evidence-based decision')
@@ -484,7 +643,7 @@ with tabs[5]:
             'I documented ligand/receptor preparation and experimental control limitations.',
             'I did not treat a Vina score as measured binding free energy or inhibitory potency.',
             'I distinguished calculated descriptors from evidence-based endpoint predictions.',
-            'I labelled PK parameters as illustrative and did not invent patient-specific exposure.',
+            'I documented PK parameter provenance and clearly labelled hypothetical scenarios.',
             'I discussed missing or out-of-domain predictions and competing objectives.',
             'I can explain my selected candidates without relying solely on one numerical score.']
     for i,check in enumerate(checks):st.checkbox(check,key=f'check_{i}')
@@ -494,13 +653,11 @@ with tabs[5]:
         'Docking':st.session_state.get('dock_context',{}),
         'Pareto objectives':st.session_state.get('pareto_objectives',[]),
         'Molecules':int(len(library)),
-        'PK evidence level':'Hypothetical oral one-compartment sensitivity study',
+        'PK evidence/methodology':st.session_state.get('pk_mode_metadata',{}),
         'Local QSAR model metadata':st.session_state.get('qsar_metrics',{}),
-        'PK base parameters':{'D (mg)':dose if 'dose' in locals() else 50,'F':F if 'F' in locals() else .6,
-                              'ka (h-1)':ka if 'ka' in locals() else 1,'CL (L/h)':cl if 'cl' in locals() else 5,
-                              'V (L)':vol if 'vol' in locals() else 40},
         'Scientific limitations':['Vina needs independent redocking validation; no automatic RMSD.',
-             'Rule-based descriptors are not ADMET predictions.', 'PK scenarios are generic, not compound specific.'],
+             'Rule-based descriptors are not ADMET predictions.',
+             'PK curves require independent PK evidence; user-entered hypothetical parameters are not molecule-specific predictions.'],
     }
     outline=f'''# Final report · DrugDesign Studio
 Student: {st.session_state.student or '[student name]'}
@@ -524,8 +681,9 @@ Protein source: {st.session_state.protein_id or '[protein PDB accession]'}
 ## 5. QSAR / ADMET evidence and uncertainty
 [Distinguish model outputs, model provenance and missing endpoints from simple rules.]
 
-## 6. Illustrative oral PK sensitivity
-[Explain the three scenarios and their limitations; do not assign these parameters to your analogues.]
+## 6. Pharmacokinetics: evidence, sensitivity, and/or compound comparisons
+[Identify the PK mode, parameter values, doses, experimental source or model for every compound.]
+[Discuss validity, similarity of assumptions, AUC, Cmax, half-life and limits; never imply that hypothetical values are molecule-specific predictions.]
 
 ## 7. Multiobjective prioritisation
 Two proposed candidates: {', '.join(st.session_state.get('selected_candidates',[])) or '[not selected]'}
@@ -569,10 +727,16 @@ Two proposed candidates: {', '.join(st.session_state.get('selected_candidates',[
             if st.session_state.get('qsar_metrics'):
                 z.writestr('student_QSAR_validation.json',json.dumps(st.session_state.qsar_metrics,indent=2))
                 z.writestr('student_QSAR_test_predictions.csv',st.session_state.qsar_test.to_csv(index=False))
-            if 'pk_times' in st.session_state:
+            if 'pk_times' in st.session_state and not st.session_state.pk_times.empty:
                 z.writestr('pk_sensitivity_curves.csv',st.session_state.pk_times.to_csv(index=False))
-            if 'pk_summary' in st.session_state:
+            if 'pk_summary' in st.session_state and not st.session_state.pk_summary.empty:
                 z.writestr('pk_sensitivity_summary.csv',st.session_state.pk_summary.to_csv(index=False))
+            if not st.session_state.pk_records.empty:
+                z.writestr('pk_molecule_parameter_sources.csv',st.session_state.pk_records.to_csv(index=False))
+            if 'pk_molecule_curves' in st.session_state and not st.session_state.pk_molecule_curves.empty:
+                z.writestr('pk_molecule_curves.csv',st.session_state.pk_molecule_curves.to_csv(index=False))
+            if 'pk_molecule_summary' in st.session_state and not st.session_state.pk_molecule_summary.empty:
+                z.writestr('pk_molecule_summary.csv',st.session_state.pk_molecule_summary.to_csv(index=False))
             if 'pareto_table' in st.session_state:
                 z.writestr('pareto_selection.csv',st.session_state.pareto_table.to_csv(index=False))
             z.writestr('READ_ME_FIRST.txt','DrugDesign Studio: reproducible data bundle. See metadata.json for settings.\n'

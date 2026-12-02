@@ -99,3 +99,13 @@ python -m pytest -q tests
 - PubChem PUG REST: https://pubchem.ncbi.nlm.nih.gov/docs/pug-rest
 
 **Licencias:** RDKit, Vina, Meeko, Streamlit y otros componentes conservan sus licencias originales. La aplicación es código docente original, sin incorporar datos privados.
+
+### NUEVO · Farmacocinética (sección 04, dos modalidades)
+
+- **Teaching · hypothetical sensitivity:** conserva el simulador inicial con los escenarios CL +50 % y F −25 %. Los valores son supuestos y no corresponden automáticamente a ningún fármaco.
+- **Molecule-specific · documented parameters:** selecciona un nombre de la biblioteca de moléculas. Introduce D (mg), biodisponibilidad F, ka (h⁻¹), CL (L/h) y V (L). Selecciona la categoría de evidencia, indica la fuente de literatura o el modelo y explica la aplicabilidad. Guarda el conjunto con el botón *Validate and save molecule-specific parameters*.
+- Se pueden guardar varios perfiles, comparar sus curvas C(t) y los valores AUC∞, Cmax, Tmax y t½, y descargarlos como CSV. La importación CSV requiere **exactamente** las columnas `Name,Dose_mg,F,ka_h-1,CL_L_h,V_L,Evidence,Source,Applicability_notes`; hay un botón de descarga de la plantilla en la propia aplicación.
+- Si faltan parámetros documentados, el botón *Add explicit hypothetical teaching scenario* inserta un ejemplo **claramente marcado como hipotético**, sin inferir propiedades farmacocinéticas del SMILES, QSAR o docking. Es válido únicamente como ejercicio de sensibilidad, no para recomendar un compuesto.
+- Se diferencian **Measured / literature (cited)**, **Predicted / fitted (documented model)**, **Mixed (specify provenance per parameter)** y **Hypothetical (illustrative scenario)**. Se obliga a documentar modelos y fuentes y se rechazan parámetros incompletos o fisiológicamente imposibles dentro del modelo simple.
+- Las curvas y los parámetros de procedencia se incluyen en el ZIP de proyecto. Si se trabaja a distintas dosis, la comparación de exposición no mide exclusivamente diferencias entre compuestos.
+- Advertencia: los parámetros *apparent clearance* (CL/F) y *apparent volume* (V/F) publicados tras administración oral **no deben** introducirse como CL y V absolutos junto con F. El modelo es monocompartimental, oral, lineal y de dosis única, no una herramienta clínica.
